@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cobertura por etapas</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--bg:#f3f5f4;--panel:#fff;--ink:#1c2b29;--muted:#6a7a77;--line:#dde4e2;--head:#12403a;}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);height:100vh;display:flex;flex-direction:column}
+  header{background:var(--head);color:#fff;padding:12px 16px}
+  header h1{margin:0;font-size:1.15rem}
+  header p{margin:2px 0 0;font-size:.8rem;opacity:.75}
+  .kpis{display:flex;gap:18px;margin-top:10px;font-size:.85rem}
+  .kpis b{display:block;font-size:1.3rem}
+  .bar{height:6px;background:#ffffff33;border-radius:3px;margin-top:10px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:#7fe0b8;transition:width .5s}
+  main{flex:1;display:grid;grid-template-columns:1fr 340px;min-height:0}
+  #map{min-height:300px}
+  aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-bottom:1px solid var(--line)}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:4px 10px;font-size:.78rem;cursor:pointer;display:flex;align-items:center;gap:6px}
+  .chip.off{opacity:.4}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+  #lista{overflow:auto;flex:1;margin:0;padding:0;list-style:none}
+  #lista li{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:.88rem}
+  #lista li:hover,#lista li.sel{background:#e8f1ee}
+  #detalle{padding:12px;border-top:1px solid var(--line);font-size:.88rem;min-height:92px}
+  #detalle h2{margin:0 0 4px;font-size:1rem}
+  :focus-visible{outline:2px solid #1b7f5c;outline-offset:2px}
+  @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:45vh 1fr}aside{border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Cobertura por etapas</h1>
+  <p>Última actualización: <span id="fecha"></span></p>
+  <div class="kpis">
+    <div><b id="k-ok">–</b>Concluidos</div>
+    <div><b id="k-prog">–</b>En proceso</div>
+    <div><b id="k-pend">–</b>Pendientes</div>
+  </div>
+  <div class="bar"><i id="barra"></i></div>
+</header>
+<main>
+  <div id="map" role="application" aria-label="Mapa de municipios"></div>
+  <aside>
+    <div class="chips" id="chips"></div>
+    <ul id="lista"></ul>
+    <div id="detalle">Elige un municipio en el mapa o en la lista.</div>
+  </aside>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* ============ 1. CONFIGURA AQUÍ TUS DATOS ============ */
+const ACTUALIZADO = "2026-12-08";
+const CENTRO = [19.4, -98.15], ZOOM = 9;
+
+// Etapas: clave, texto, color y si cuenta como "concluida" o "en proceso"
+const ETAPAS = {
+  e1: {label: "Etapa 1 · 2023", color: "#1b7f5c", tipo: "ok"},
+  e2: {label: "Etapa 2 · 2024", color: "#2f9fbf", tipo: "ok"},
+  e3: {label: "Etapa 3 · 2025", color: "#6b5fc7", tipo: "ok"},
+  e4a: {label: "Etapa 4 · levantamiento hecho", color: "#e0a526", tipo: "prog"},
+  e4b: {label: "Etapa 4 · pendiente", color: "#d1495b", tipo: "pend"},
+  na: {label: "No aplica", color: "#9aa5a3", tipo: "na"}
+};
+
+// Un registro por municipio. "nombre" debe coincidir con la propiedad del GeoJSON (ver GEO_CAMPO).
+// lat/lng solo se usan si NO existe municipios.geojson (se dibuja un círculo).
+const MUNICIPIOS = [
+  {nombre: "Tlaxcala",  etapa: "e1",  lat: 19.3139, lng: -98.2404, nota: "Ejemplo"},
+  {nombre: "Apizaco",   etapa: "e2",  lat: 19.4131, lng: -98.1441, nota: "Ejemplo"},
+  {nombre: "Huamantla", etapa: "e3",  lat: 19.3139, lng: -97.9208, nota: "Ejemplo"},
+  {nombre: "Calpulalpan", etapa: "e4a", lat: 19.5911, lng: -98.5700, nota: "Ejemplo"},
+  {nombre: "Tlaxco",    etapa: "e4b", lat: 19.6167, lng: -98.1167, nota: "Ejemplo"},
+  {nombre: "Zacatelco", etapa: "e4b", lat: 19.2133, lng: -98.2397, nota: "Ejemplo"}
+];
+const GEO_ARCHIVO = "municipios.geojson"; // opcional: polígonos de los municipios
+const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre del municipio
+/* ====================================================== */
+
+const $ = id => document.getElementById(id);
+const map = L.map("map").setView(CENTRO, ZOOM);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18, attribution: "© OpenStreetMap"
+}).addTo(map);
+
+const activas = new Set(Object.keys(ETAPAS));
+let seleccionado = null;
+$("fecha").textContent = ACTUALIZADO;
+
+function estilo(m) {
+  const on = activas.has(m.etapa), c = ETAPAS[m.etapa].color;
+  return {color: m === seleccionado ? "#000" : "#fff", weight: m === seleccionado ? 3 : 1,
+          fillColor: c, fillOpacity: on ? 0.75 : 0.08, opacity: on ? 1 : 0.3};
+}
+
+function dibujar() {
+  MUNICIPIOS.forEach(m => m.capa && m.capa.setStyle(estilo(m)));
+  const ul = $("lista"); ul.innerHTML = "";
+  MUNICIPIOS.filter(m => activas.has(m.etapa)).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+    .forEach(m => {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      if (m === seleccionado) li.className = "sel";
+      li.innerHTML = `<span>${m.nombre}</span><span class="dot" style="background:${ETAPAS[m.etapa].color}" title="${ETAPAS[m.etapa].label}"></span>`;
+      li.onclick = () => elegir(m, true);
+      li.onkeydown = e => e.key === "Enter" && elegir(m, true);
+      ul.appendChild(li);
+    });
+  const cuenta = t => MUNICIPIOS.filter(m => ETAPAS[m.etapa].tipo === t).length;
+  const ok = cuenta("ok"), prog = cuenta("prog"), pend = cuenta("pend");
+  $("k-ok").textContent = ok; $("k-prog").textContent = prog; $("k-pend").textContent = pend;
+  const aplica = MUNICIPIOS.length - cuenta("na");
+  $("barra").style.width = (aplica ? ok / aplica * 100 : 0) + "%";
+}
+
+function elegir(m, centrar) {
+  seleccionado = m;
+  $("detalle").innerHTML = `<h2>${m.nombre}</h2>
+    <span class="dot" style="background:${ETAPAS[m.etapa].color}"></span> ${ETAPAS[m.etapa].label}
+    ${m.nota ? `<p>${m.nota}</p>` : ""}`;
+  if (centrar && m.capa) map.fitBounds(m.capa.getBounds ? m.capa.getBounds() : L.latLngBounds([m.capa.getLatLng()]).pad(2), {maxZoom: 11});
+  dibujar();
+}
+
+// Filtros por etapa
+Object.entries(ETAPAS).forEach(([k, e]) => {
+  const b = document.createElement("button");
+  b.className = "chip"; b.type = "button";
+  b.innerHTML = `<span class="dot" style="background:${e.color}"></span>${e.label}`;
+  b.onclick = () => { activas.has(k) ? activas.delete(k) : activas.add(k); b.classList.toggle("off"); dibujar(); };
+  $("chips").appendChild(b);
+});
+
+// Capas: polígonos si existe el GeoJSON, círculos si no
+function conCirculos() {
+  MUNICIPIOS.forEach(m => {
+    m.capa = L.circleMarker([m.lat, m.lng], {radius: 12}).addTo(map);
+    m.capa.on("click", () => elegir(m));
+  });
+  dibujar();
+}
+fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw 0; return r.json(); }).then(geo => {
+  const porNombre = Object.fromEntries(MUNICIPIOS.map(m => [m.nombre.toLowerCase(), m]));
+  L.geoJSON(geo, {onEachFeature: (f, capa) => {
+    const m = porNombre[String(f.properties[GEO_CAMPO]).toLowerCase()];
+    if (!m) return;
+    m.capa = capa; capa.on("click", () => elegir(m));
+  }}).addTo(map);
+  dibujar();
+}).catch(conCirculos);
+</script>
+</body>
+</html>
