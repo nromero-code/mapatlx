@@ -53,6 +53,7 @@
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 <script>
 /* ============ 1. CONFIGURA AQUÍ TUS DATOS ============ */
 const ACTUALIZADO = "2026-12-08";
@@ -78,14 +79,14 @@ const MUNICIPIOS = [
   {nombre: "Tlaxco",    etapa: "e4b", lat: 19.6167, lng: -98.1167, nota: "Ejemplo"},
   {nombre: "Zacatelco", etapa: "e4b", lat: 19.2133, lng: -98.2397, nota: "Ejemplo"}
 ];
-const GEO_ARCHIVO = "municipios.geojson"; // opcional: polígonos de los municipios
+const GEO_ARCHIVO = "municipios.json";   // archivo con los polígonos (GeoJSON)
 const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre del municipio
 /* ====================================================== */
 
 const $ = id => document.getElementById(id);
 const map = L.map("map").setView(CENTRO, ZOOM);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 18, attribution: "© OpenStreetMap"
+L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+  maxZoom: 18, subdomains: "abcd", attribution: "© OpenStreetMap, © CARTO"
 }).addTo(map);
 
 const activas = new Set(Object.keys(ETAPAS));
@@ -146,11 +147,18 @@ function conCirculos() {
 }
 fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw 0; return r.json(); }).then(geo => {
   const porNombre = Object.fromEntries(MUNICIPIOS.map(m => [m.nombre.toLowerCase(), m]));
-  L.geoJSON(geo, {onEachFeature: (f, capa) => {
+  // INEGI entrega coordenadas en metros (Lambert, EPSG:6372); se convierten a grados
+  const LCC = "+proj=lcc +lat_0=12 +lon_0=-102 +lat_1=17.5 +lat_2=29.5 +x_0=2500000 +y_0=0 +ellps=GRS80 +units=m +no_defs";
+  L.geoJSON(geo, {coordsToLatLng: c => {
+    if (Math.abs(c[0]) > 180) { const [lng, lat] = proj4(LCC, "WGS84", [c[0], c[1]]); return L.latLng(lat, lng); }
+    return L.latLng(c[1], c[0]);
+  }, onEachFeature: (f, capa) => {
     const m = porNombre[String(f.properties[GEO_CAMPO]).toLowerCase()];
     if (!m) return;
     m.capa = capa; capa.on("click", () => elegir(m));
   }}).addTo(map);
+  const sin = MUNICIPIOS.filter(m => !m.capa).map(m => m.nombre);
+  if (sin.length) console.warn("Sin polígono (revisa el nombre):", sin);
   dibujar();
 }).catch(conCirculos);
 </script>
