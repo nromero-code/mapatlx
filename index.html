@@ -66,7 +66,8 @@ const ETAPAS = {
   e3: {label: "Etapa 3 · 2025", color: "#6b5fc7", tipo: "ok"},
   e4a: {label: "Etapa 4 · levantamiento hecho", color: "#e0a526", tipo: "prog"},
   e4b: {label: "Etapa 4 · pendiente", color: "#d1495b", tipo: "pend"},
-  na: {label: "No aplica", color: "#9aa5a3", tipo: "na"}
+  na: {label: "No aplica", color: "#9aa5a3", tipo: "na"},
+  sd: {label: "Sin asignar", color: "#d5dcda", tipo: "sd"}
 };
 
 // Un registro por municipio. "nombre" debe coincidir con la propiedad del GeoJSON (ver GEO_CAMPO).
@@ -85,8 +86,8 @@ const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre
 
 const $ = id => document.getElementById(id);
 const map = L.map("map").setView(CENTRO, ZOOM);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
-  maxZoom: 18, subdomains: "abcd", attribution: "© OpenStreetMap, © CARTO"
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18, attribution: "© OpenStreetMap"
 }).addTo(map);
 
 const activas = new Set(Object.keys(ETAPAS));
@@ -153,12 +154,14 @@ fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw 0; return r.json(); }).then(geo 
     if (Math.abs(c[0]) > 180) { const [lng, lat] = proj4(LCC, "WGS84", [c[0], c[1]]); return L.latLng(lat, lng); }
     return L.latLng(c[1], c[0]);
   }, onEachFeature: (f, capa) => {
-    const m = porNombre[String(f.properties[GEO_CAMPO]).toLowerCase()];
-    if (!m) return;
+    const nombre = String(f.properties[GEO_CAMPO]);
+    let m = porNombre[nombre.toLowerCase()];
+    if (!m) { m = {nombre, etapa: "sd"}; MUNICIPIOS.push(m); }
     m.capa = capa; capa.on("click", () => elegir(m));
+    capa.bindTooltip(nombre, {sticky: true});
   }}).addTo(map);
   const sin = MUNICIPIOS.filter(m => !m.capa).map(m => m.nombre);
-  if (sin.length) console.warn("Sin polígono (revisa el nombre):", sin);
+  if (sin.length) console.warn("En tu lista pero sin polígono (revisa el nombre):", sin);
   dibujar();
 }).catch(conCirculos);
 </script>
