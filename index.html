@@ -56,32 +56,39 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 <script>
 /* ============ 1. CONFIGURA AQUÍ TUS DATOS ============ */
-const ACTUALIZADO = "2026-12-08";
+const ACTUALIZADO = "2026-12-09";
 const CENTRO = [19.4, -98.15], ZOOM = 9;
+const GEO_ARCHIVO = "municipios.json";   // archivo con los polígonos (GeoJSON)
+const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre oficial
 
-// Etapas: clave, texto, color y si cuenta como "concluida" o "en proceso"
+// Etapas: texto, color y tipo (ok = concluido, prog = en proceso, pend = pendiente, na = no aplica)
 const ETAPAS = {
-  e1: {label: "Etapa 1 · 2023", color: "#1b7f5c", tipo: "ok"},
-  e2: {label: "Etapa 2 · 2024", color: "#2f9fbf", tipo: "ok"},
-  e3: {label: "Etapa 3 · 2025", color: "#6b5fc7", tipo: "ok"},
+  e1:  {label: "Etapa 1 · 2023", color: "#1b7f5c", tipo: "ok"},
+  e2:  {label: "Etapa 2 · 2024", color: "#2f9fbf", tipo: "ok"},
+  e3:  {label: "Etapa 3 · 2025", color: "#6b5fc7", tipo: "ok"},
   e4a: {label: "Etapa 4 · levantamiento hecho", color: "#e0a526", tipo: "prog"},
   e4b: {label: "Etapa 4 · pendiente", color: "#d1495b", tipo: "pend"},
-  na: {label: "No aplica", color: "#9aa5a3", tipo: "na"},
-  sd: {label: "Sin asignar", color: "#d5dcda", tipo: "sd"}
+  na:  {label: "No aplica", color: "#9aa5a3", tipo: "na"},
+  sd:  {label: "Sin asignar", color: "#d5dcda", tipo: "sd"}
 };
 
-// Un registro por municipio. "nombre" debe coincidir con la propiedad del GeoJSON (ver GEO_CAMPO).
-// lat/lng solo se usan si NO existe municipios.geojson (se dibuja un círculo).
-const MUNICIPIOS = [
-  {nombre: "Tlaxcala",  etapa: "e1",  lat: 19.3139, lng: -98.2404, nota: "Ejemplo"},
-  {nombre: "Apizaco",   etapa: "e2",  lat: 19.4131, lng: -98.1441, nota: "Ejemplo"},
-  {nombre: "Huamantla", etapa: "e3",  lat: 19.3139, lng: -97.9208, nota: "Ejemplo"},
-  {nombre: "Calpulalpan", etapa: "e4a", lat: 19.5911, lng: -98.5700, nota: "Ejemplo"},
-  {nombre: "Tlaxco",    etapa: "e4b", lat: 19.6167, lng: -98.1167, nota: "Ejemplo"},
-  {nombre: "Zacatelco", etapa: "e4b", lat: 19.2133, lng: -98.2397, nota: "Ejemplo"}
-];
-const GEO_ARCHIVO = "municipios.json";   // archivo con los polígonos (GeoJSON)
-const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre del municipio
+// Municipios por etapa. Basta con el nombre corto: el código lo asocia al nombre oficial del GeoJSON.
+const POR_ETAPA = {
+  e1: ["San Pablo del Monte", "Tenancingo", "Papalotla", "Zacatelco", "Huamantla", "Calpulalpan",
+       "Apizaco", "Tequexquitla", "Nanacamilpa", "Tlaxco", "Nativitas", "Ixtacuixtla", "Apetatitla"],
+  e2: ["Zacualpan", "Tepetitla", "Tlaxcala", "Chiautempan", "Teolocholco", "Xaloztoc", "Tocatlan",
+       "Zitlaltepec", "Ixtenco", "San José Teacalco", "Tzompantepec", "Sanctorum", "Amaxac",
+       "Atlangatepec", "Emiliano Zapata", "Muñoz de Domingo Arenas", "Panotla",
+       "Santa Apolonia Teacalco", "Ayometla", "Yauhquemehcan"],
+  e3: ["Españita", "Cuapiaxtla", "Santa Cruz Tlaxcala", "Tetlatlahuca", "Huactzinco", "Xicohtzinco",
+       "Magdalena Tlaltelulco", "Tetlanohcan", "Xiloxoxtla", "Tepeyanco", "Axocomanitla", "Totolac",
+       "Terrenate", "Texoloc"],
+  e4a: [],   // Etapa 4 con levantamiento técnico hecho: mueve aquí los que ya lo tengan
+  e4b: ["Santa Cruz Quilehtla", "Acuamanala", "Lazaro Cardenas", "Benito Juarez", "Altzayanca",
+        "Cuaxomulco", "Nopalucan", "Contla de Juan Cuamatzi", "Mazatecochco", "Hueyotlipan",
+        "Xaltocan", "San Lucas Tecopilco"],
+  na: []     // municipios que no aplican
+};
 /* ====================================================== */
 
 const $ = id => document.getElementById(id);
@@ -90,6 +97,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18, attribution: "© OpenStreetMap"
 }).addTo(map);
 
+const MUNICIPIOS = [];
 const activas = new Set(Object.keys(ETAPAS));
 let seleccionado = null;
 $("fecha").textContent = ACTUALIZADO;
@@ -101,7 +109,7 @@ function estilo(m) {
 }
 
 function dibujar() {
-  MUNICIPIOS.forEach(m => m.capa && m.capa.setStyle(estilo(m)));
+  MUNICIPIOS.forEach(m => m.capa.setStyle(estilo(m)));
   const ul = $("lista"); ul.innerHTML = "";
   MUNICIPIOS.filter(m => activas.has(m.etapa)).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
     .forEach(m => {
@@ -115,7 +123,7 @@ function dibujar() {
     });
   const cuenta = t => MUNICIPIOS.filter(m => ETAPAS[m.etapa].tipo === t).length;
   const ok = cuenta("ok"), prog = cuenta("prog"), pend = cuenta("pend");
-  $("k-ok").textContent = ok; $("k-prog").textContent = prog; $("k-pend").textContent = pend;
+  $("k-ok").textContent = ok; $("k-prog").textContent = prog; $("k-pend").textContent = pend + cuenta("sd");
   const aplica = MUNICIPIOS.length - cuenta("na");
   $("barra").style.width = (aplica ? ok / aplica * 100 : 0) + "%";
 }
@@ -123,9 +131,8 @@ function dibujar() {
 function elegir(m, centrar) {
   seleccionado = m;
   $("detalle").innerHTML = `<h2>${m.nombre}</h2>
-    <span class="dot" style="background:${ETAPAS[m.etapa].color}"></span> ${ETAPAS[m.etapa].label}
-    ${m.nota ? `<p>${m.nota}</p>` : ""}`;
-  if (centrar && m.capa) map.fitBounds(m.capa.getBounds ? m.capa.getBounds() : L.latLngBounds([m.capa.getLatLng()]).pad(2), {maxZoom: 11});
+    <span class="dot" style="background:${ETAPAS[m.etapa].color}"></span> ${ETAPAS[m.etapa].label}`;
+  if (centrar) map.fitBounds(m.capa.getBounds(), {maxZoom: 11});
   dibujar();
 }
 
@@ -138,32 +145,43 @@ Object.entries(ETAPAS).forEach(([k, e]) => {
   $("chips").appendChild(b);
 });
 
-// Capas: polígonos si existe el GeoJSON, círculos si no
-function conCirculos() {
-  MUNICIPIOS.forEach(m => {
-    m.capa = L.circleMarker([m.lat, m.lng], {radius: 12}).addTo(map);
-    m.capa.on("click", () => elegir(m));
-  });
-  dibujar();
+// Normaliza para comparar: sin acentos, minúsculas, espacios simples
+const norm = t => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+// Busca el municipio del GeoJSON: nombre exacto, o que empiece con el alias, o que termine con él
+function buscar(alias, feats) {
+  const a = norm(alias), lista = feats.map(f => [norm(f.properties[GEO_CAMPO]), f]);
+  const hit = lista.find(([x]) => x === a) || lista.find(([x]) => x.startsWith(a)) || lista.find(([x]) => x.endsWith(" " + a));
+  return hit && hit[1];
 }
-fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw 0; return r.json(); }).then(geo => {
-  const porNombre = Object.fromEntries(MUNICIPIOS.map(m => [m.nombre.toLowerCase(), m]));
-  // INEGI entrega coordenadas en metros (Lambert, EPSG:6372); se convierten a grados
-  const LCC = "+proj=lcc +lat_0=12 +lon_0=-102 +lat_1=17.5 +lat_2=29.5 +x_0=2500000 +y_0=0 +ellps=GRS80 +units=m +no_defs";
-  L.geoJSON(geo, {coordsToLatLng: c => {
-    if (Math.abs(c[0]) > 180) { const [lng, lat] = proj4(LCC, "WGS84", [c[0], c[1]]); return L.latLng(lat, lng); }
-    return L.latLng(c[1], c[0]);
-  }, onEachFeature: (f, capa) => {
-    const nombre = String(f.properties[GEO_CAMPO]);
-    let m = porNombre[nombre.toLowerCase()];
-    if (!m) { m = {nombre, etapa: "sd"}; MUNICIPIOS.push(m); }
-    m.capa = capa; capa.on("click", () => elegir(m));
-    capa.bindTooltip(nombre, {sticky: true});
-  }}).addTo(map);
-  const sin = MUNICIPIOS.filter(m => !m.capa).map(m => m.nombre);
-  if (sin.length) console.warn("En tu lista pero sin polígono (revisa el nombre):", sin);
+
+// INEGI entrega coordenadas en metros (Lambert, EPSG:6372); se convierten a grados
+const LCC = "+proj=lcc +lat_0=12 +lon_0=-102 +lat_1=17.5 +lat_2=29.5 +x_0=2500000 +y_0=0 +ellps=GRS80 +units=m +no_defs";
+
+fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(geo => {
+  const asignado = new Map(), noEncontrados = [];
+  Object.entries(POR_ETAPA).forEach(([etapa, nombres]) => nombres.forEach(alias => {
+    const f = buscar(alias, geo.features);
+    if (!f) return noEncontrados.push(alias);
+    if (asignado.has(f) && asignado.get(f) !== etapa) console.warn("En dos etapas distintas:", alias);
+    asignado.set(f, etapa);
+  }));
+  L.geoJSON(geo, {
+    coordsToLatLng: c => {
+      if (Math.abs(c[0]) > 180) { const [lng, lat] = proj4(LCC, "WGS84", [c[0], c[1]]); return L.latLng(lat, lng); }
+      return L.latLng(c[1], c[0]);
+    },
+    onEachFeature: (f, capa) => {
+      const m = {nombre: String(f.properties[GEO_CAMPO]), etapa: asignado.get(f) || "sd", capa};
+      MUNICIPIOS.push(m);
+      capa.on("click", () => elegir(m));
+      capa.bindTooltip(m.nombre, {sticky: true});
+    }
+  }).addTo(map);
+  if (noEncontrados.length) console.warn("Nombres de tu lista sin polígono:", noEncontrados);
+  console.info("Sin asignar:", MUNICIPIOS.filter(m => m.etapa === "sd").map(m => m.nombre));
   dibujar();
-}).catch(conCirculos);
+}).catch(() => { $("detalle").textContent = "No se pudo cargar " + GEO_ARCHIVO + ". Revisa que esté en la misma carpeta que index.html."; });
 </script>
 </body>
 </html>
