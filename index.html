@@ -103,7 +103,7 @@ $("fecha").textContent = ACTUALIZADO;
 
 function estilo(m) {
   const on = activas.has(m.etapa), c = ETAPAS[m.etapa].color;
-  return {color: m === seleccionado ? "#000" : "#fff", weight: m === seleccionado ? 3 : 1,
+  return {color: m === seleccionado ? "#000" : "#000000", weight: m === seleccionado ? 3 : 1,
           fillColor: c, fillOpacity: on ? 0.75 : 0.08, opacity: on ? 1 : 0.3};
 }
 
