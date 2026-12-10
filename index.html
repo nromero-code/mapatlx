@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cobertura por etapas</title>
+<title>Cobertura por etapas y fallas de los C2</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   :root{--bg:#f3f5f4;--panel:#fff;--ink:#1c2b29;--muted:#6a7a77;--line:#dde4e2;--head:#12403a;}
@@ -26,7 +26,12 @@
   #lista{overflow:auto;flex:1;margin:0;padding:0;list-style:none}
   #lista li{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between;gap:8px;font-size:.88rem}
   #lista li:hover,#lista li.sel{background:#e8f1ee}
-  #detalle{padding:12px;border-top:1px solid var(--line);font-size:.88rem;min-height:92px}
+  #detalle{padding:12px;border-top:1px solid var(--line);font-size:.88rem;min-height:92px;max-height:45%;overflow:auto}
+  #detalle h3{margin:12px 0 2px;font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .fallas{margin:4px 0 0;padding:0;list-style:none}.fallas li{padding:5px 0;border-bottom:1px dashed var(--line)}
+  .est{font-size:.72rem;border-radius:99px;padding:1px 8px;margin-left:8px}.est.abierta{background:#fee2e2;color:#b91c1c}.est.escalada{background:#fef3c7;color:#92400e}
+  .badge{background:#b91c1c;color:#fff;border-radius:99px;font-size:.72rem;padding:0 7px;margin-right:6px}
+  .aviso{margin:8px 0 0;color:var(--muted)}
   #detalle h2{margin:0 0 4px;font-size:1rem}
   :focus-visible{outline:2px solid #1b7f5c;outline-offset:2px}
   @media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:45vh 1fr}aside{border-left:0;border-top:1px solid var(--line)}}
@@ -35,12 +40,12 @@
 <body>
 <header>
   <h1>Cobertura por etapas</h1>
-  <p>Última actualización: <span id="fecha"></span></p>
+  <p>Etapas al <span id="fecha"></span> · Fallas al <span id="fh">–</span></p>
   <div class="kpis">
     <div><b id="k-ok">–</b>Concluidos</div>
-    <div><b id="k-prog">-</b>En proceso</div>
+    <div><b id="k-prog">–</b>En proceso</div>
     <div><b id="k-pend">–</b>Pendientes</div>
-    <div class="chips" id="chips"></div>
+    <div><b id="k-f">–</b>Con fallas</div>
   </div>
   <div class="bar"><i id="barra"></i></div>
 </header>
@@ -55,10 +60,12 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
 <script>
 /* ============ 1. CONFIGURA AQUÍ TUS DATOS ============ */
 const ACTUALIZADO = "2026-12-09";
-const CENTRO = [19.4, -98.15], ZOOM = 10;
+const CENTRO = [19.4, -98.15], ZOOM = 9;
 const GEO_ARCHIVO = "municipios.json";   // archivo con los polígonos (GeoJSON)
 const GEO_CAMPO = "NOMGEO";               // propiedad del GeoJSON con el nombre oficial
 
@@ -67,7 +74,7 @@ const ETAPAS = {
   e1:  {label: "Etapa 1 · 2023", color: "#FF0000", tipo: "ok"},
   e2:  {label: "Etapa 2 · 2024", color: "#2AA63E", tipo: "ok"},
   e3:  {label: "Etapa 3 · 2025", color: "#2984D1", tipo: "ok"},
-  e4a: {label: "Etapa 4 · 2026", color: "#FF8904", tipo: "ok"},
+  e4a: {label: "Etapa 4 · 2026", color: "#FF8904", tipo: "prog"},
   na:  {label: "No aplica", color: "#9aa5a3", tipo: "na"},
   sd:  {label: "Sin asignar", color: "#d5dcda", tipo: "sd"}
 };
@@ -92,6 +99,9 @@ const POR_ETAPA = {
 /* ====================================================== */
 
 const $ = id => document.getElementById(id);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const sb = supabase.createClient(SB_URL, SB_KEY);   // misma sesión que el sistema (mismo sitio)
+let SESION = false, FALLAS = {}, EQN = {}, ERR = "", soloFallas = false, TT = null;
 const map = L.map("map").setView(CENTRO, ZOOM);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18, attribution: "© OpenStreetMap"
@@ -102,21 +112,22 @@ const activas = new Set(Object.keys(ETAPAS));
 let seleccionado = null;
 $("fecha").textContent = ACTUALIZADO;
 
+const visible = m => activas.has(m.etapa) && (!soloFallas || m.fallas.length > 0);
 function estilo(m) {
-  const on = activas.has(m.etapa), c = ETAPAS[m.etapa].color;
-  return {color: m === seleccionado ? "#000" : "#000000", weight: m === seleccionado ? 3 : 1,
+  const on = visible(m), c = ETAPAS[m.etapa].color, f = m.fallas.length > 0 && on;
+  return {color: m === seleccionado ? "#000" : (f ? "#b91c1c" : "#fff"), weight: m === seleccionado ? 3 : (f ? 3 : 1),
           fillColor: c, fillOpacity: on ? 0.75 : 0.08, opacity: on ? 1 : 0.3};
 }
 
 function dibujar() {
   MUNICIPIOS.forEach(m => m.capa.setStyle(estilo(m)));
   const ul = $("lista"); ul.innerHTML = "";
-  MUNICIPIOS.filter(m => activas.has(m.etapa)).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+  MUNICIPIOS.filter(visible).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
     .forEach(m => {
       const li = document.createElement("li");
       li.tabIndex = 0;
       if (m === seleccionado) li.className = "sel";
-      li.innerHTML = `<span>${m.nombre}</span><span class="dot" style="background:${ETAPAS[m.etapa].color}" title="${ETAPAS[m.etapa].label}"></span>`;
+      li.innerHTML = `<span>${m.nombre}</span><span>${m.fallas.length ? `<span class="badge" title="Fallas activas">${m.fallas.length}</span>` : ""}<span class="dot" style="background:${ETAPAS[m.etapa].color}" title="${ETAPAS[m.etapa].label}"></span></span>`;
       li.onclick = () => elegir(m, true);
       li.onkeydown = e => e.key === "Enter" && elegir(m, true);
       ul.appendChild(li);
@@ -124,14 +135,41 @@ function dibujar() {
   const cuenta = t => MUNICIPIOS.filter(m => ETAPAS[m.etapa].tipo === t).length;
   const ok = cuenta("ok"), prog = cuenta("prog"), pend = cuenta("pend");
   $("k-ok").textContent = ok; $("k-prog").textContent = prog; $("k-pend").textContent = pend + cuenta("sd");
+  $("k-f").textContent = SESION ? MUNICIPIOS.filter(m => m.fallas.length).length : "–";
   const aplica = MUNICIPIOS.length - cuenta("na");
   $("barra").style.width = (aplica ? ok / aplica * 100 : 0) + "%";
 }
 
+// Nombre de cada falla: equipo (y número de PMI cuando aplica), tomado del catálogo de la base
+function nomFalla(r) { const e = EQN[r.equipo] || r.equipo; return r.pmi ? (r.equipo === "c2" ? "PMI " + r.pmi : e + " " + r.pmi) : e; }
+function tarjeta(m) {
+  const h = `<h2>${esc(m.nombre)}</h2><span class="dot" style="background:${ETAPAS[m.etapa].color}"></span> ${ETAPAS[m.etapa].label}`;
+  if (!SESION) return h + `<p class="aviso">Inicia sesión en el sistema para ver las fallas del C2. <a href="./">Ir al sistema</a></p>`;
+  if (ERR) return h + `<p class="aviso">No se pudieron cargar las fallas: ${esc(ERR)}</p>`;
+  if (!m.fallas.length) return h + `<h3>Fallas activas en el C2</h3><p>✔ Sin fallas activas</p>`;
+  return h + `<h3>Fallas activas en el C2 (${m.fallas.length})</h3><ul class="fallas">${m.fallas.map(r =>
+    `<li>${esc(nomFalla(r))}<span class="est ${r.estado}">${r.estado === "escalada" ? "Escalada" : "Abierta"}</span></li>`).join("")}</ul>`;
+}
+async function cargarFallas() {
+  const [r, c] = await Promise.all([
+    sb.from("reportes").select("municipio_id,equipo,pmi,estado,created_at").neq("estado", "resuelta").order("created_at"),
+    sb.from("catalogo_equipos").select("id,nombre")]);
+  ERR = r.error ? r.error.message : "";
+  EQN = {}; (c.data || []).forEach(x => EQN[x.id] = x.nombre);
+  FALLAS = {}; (r.data || []).forEach(x => (FALLAS[x.municipio_id] = FALLAS[x.municipio_id] || []).push(x));
+  MUNICIPIOS.forEach(m => m.fallas = FALLAS[m.id] || []);
+  $("fh").textContent = new Date().toLocaleTimeString("es-MX", {hour: "2-digit", minute: "2-digit"});
+  if (MUNICIPIOS.length) { if (seleccionado) $("detalle").innerHTML = tarjeta(seleccionado); dibujar(); }
+}
+async function datosInicio() { const {data} = await sb.auth.getSession(); SESION = !!data.session; if (SESION) await cargarFallas(); }
+function tiempoReal() {   // el mapa se actualiza solo cuando cambia un reporte
+  if (!SESION) return;
+  sb.channel("mapa").on("postgres_changes", {event: "*", schema: "public", table: "reportes"}, () => { clearTimeout(TT); TT = setTimeout(cargarFallas, 600); }).subscribe();
+}
+
 function elegir(m, centrar) {
   seleccionado = m;
-  $("detalle").innerHTML = `<h2>${m.nombre}</h2>
-    <span class="dot" style="background:${ETAPAS[m.etapa].color}"></span> ${ETAPAS[m.etapa].label}`;
+  $("detalle").innerHTML = tarjeta(m);
   if (centrar) map.fitBounds(m.capa.getBounds(), {maxZoom: 11});
   dibujar();
 }
@@ -144,6 +182,12 @@ Object.entries(ETAPAS).forEach(([k, e]) => {
   b.onclick = () => { activas.has(k) ? activas.delete(k) : activas.add(k); b.classList.toggle("off"); dibujar(); };
   $("chips").appendChild(b);
 });
+
+const bf = document.createElement("button");
+bf.className = "chip off"; bf.type = "button";
+bf.innerHTML = '<span class="dot" style="background:#b91c1c"></span>Solo con fallas';
+bf.onclick = () => { if (!SESION) return; soloFallas = !soloFallas; bf.classList.toggle("off", !soloFallas); dibujar(); };
+$("chips").prepend(bf);
 
 // Normaliza para comparar: sin acentos, minúsculas, espacios simples
 const norm = t => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
@@ -158,7 +202,7 @@ function buscar(alias, feats) {
 // INEGI entrega coordenadas en metros (Lambert, EPSG:6372); se convierten a grados
 const LCC = "+proj=lcc +lat_0=12 +lon_0=-102 +lat_1=17.5 +lat_2=29.5 +x_0=2500000 +y_0=0 +ellps=GRS80 +units=m +no_defs";
 
-fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(geo => {
+datosInicio().then(() => fetch(GEO_ARCHIVO)).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(geo => {
   const asignado = new Map(), noEncontrados = [];
   Object.entries(POR_ETAPA).forEach(([etapa, nombres]) => nombres.forEach(alias => {
     const f = buscar(alias, geo.features);
@@ -172,7 +216,8 @@ fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw new Error(r.status); return r.js
       return L.latLng(c[1], c[0]);
     },
     onEachFeature: (f, capa) => {
-      const m = {nombre: String(f.properties[GEO_CAMPO]), etapa: asignado.get(f) || "sd", capa};
+      const id = parseInt(f.properties.CVE_MUN, 10);   // CVE_MUN del mapa = número del C2 en la base
+      const m = {id, nombre: String(f.properties[GEO_CAMPO]), etapa: asignado.get(f) || "sd", capa, fallas: FALLAS[id] || []};
       MUNICIPIOS.push(m);
       capa.on("click", () => elegir(m));
       capa.bindTooltip(m.nombre, {sticky: true});
@@ -181,6 +226,7 @@ fetch(GEO_ARCHIVO).then(r => { if (!r.ok) throw new Error(r.status); return r.js
   if (noEncontrados.length) console.warn("Nombres de tu lista sin polígono:", noEncontrados);
   console.info("Sin asignar:", MUNICIPIOS.filter(m => m.etapa === "sd").map(m => m.nombre));
   dibujar();
+  tiempoReal();
 }).catch(() => { $("detalle").textContent = "No se pudo cargar " + GEO_ARCHIVO + ". Revisa que esté en la misma carpeta que index.html."; });
 </script>
 </body>
